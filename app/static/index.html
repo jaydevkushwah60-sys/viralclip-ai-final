@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>ViralClip AI</title>
+<style>
+:root{--bg:#0b1020;--panel:#131b30;--line:#27334d;--muted:#9aa8c2;--text:#f4f7ff;--accent:#9b7bff;--cyan:#62d9e8}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 80% 0,#22204b 0,transparent 35%),var(--bg);color:var(--text);font:15px Inter,system-ui,Arial}
+main{max-width:1120px;margin:auto;padding:34px 22px}.top{display:flex;justify-content:space-between;align-items:center;gap:20px;margin-bottom:28px}
+.brand{font-weight:800;font-size:20px;letter-spacing:.2px}.brand span{color:var(--accent)}.pill{border:1px solid #3a4663;border-radius:99px;padding:7px 12px;color:#c9d5ed;font-size:12px}
+.hero{padding:30px;border:1px solid var(--line);border-radius:24px;background:linear-gradient(120deg,#171e36,#15152b);margin-bottom:20px}
+h1{font-size:clamp(32px,5vw,54px);line-height:1.02;margin:10px 0 12px;letter-spacing:-1.8px}.sub{color:var(--muted);max-width:650px;line-height:1.6}.grad{background:linear-gradient(90deg,#a78bfa,#5ee3e8);-webkit-background-clip:text;color:transparent}
+.grid{display:grid;grid-template-columns:1.1fr .9fr;gap:18px}.panel{background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:22px}.panel h2{font-size:17px;margin:0 0 18px}
+label{display:block;color:#cbd5e8;font-size:13px;margin:14px 0 7px}input,select{width:100%;padding:13px;border:1px solid #35415e;border-radius:11px;background:#0c1427;color:white;font:inherit}
+.drop{border:1px dashed #566487;border-radius:15px;padding:23px;text-align:center;background:#0e172b}.drop input{border:0;padding:10px;background:transparent}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+button{border:0;border-radius:12px;padding:14px 18px;background:linear-gradient(90deg,#8b6cff,#5a9fff);color:white;font-weight:750;font-size:14px;cursor:pointer;width:100%;margin-top:18px}
+button:disabled{opacity:.5;cursor:wait}.muted{color:var(--muted);font-size:12px;line-height:1.5}.status{margin-top:14px;color:var(--cyan);font-size:13px}.clips{margin-top:22px;display:grid;gap:14px}.clip{border:1px solid var(--line);border-radius:16px;padding:17px;background:#10182b}
+.cliphead{display:flex;justify-content:space-between;gap:12px;align-items:center}.clip h3{margin:0;font-size:15px}.time{color:var(--cyan);font-size:12px}.copy{background:#202b45;border:1px solid #35415e;padding:10px;border-radius:10px;margin-top:10px;font-size:13px;line-height:1.5;white-space:pre-wrap}
+a{color:#b9a7ff;text-decoration:none}.smallbtn{width:auto;margin:10px 8px 0 0;padding:9px 12px;font-size:12px}
+@media(max-width:760px){.grid{grid-template-columns:1fr}.top{align-items:flex-start;flex-direction:column}.hero{padding:22px}.row{grid-template-columns:1fr}}
+</style></head>
+<body><main>
+<div class="top"><div class="brand">✦ ViralClip <span>AI</span></div><div class="pill">LOCAL-FIRST · OPEN SOURCE · FREE</div></div>
+<section class="hero"><div class="pill">YOUTUBE-LENGTH VIDEOS → SHORT-FORM CONTENT</div><h1>Find the moment.<br><span class="grad">Make it a Reel.</span></h1><p class="sub">Upload a video you own or paste a YouTube link for a video you are authorized to edit. ViralClip AI transcribes it, finds promising moments, adds vertical framing and subtitles, and prepares Instagram hooks, captions and hashtags — on your computer.</p></section>
+<div class="grid">
+<section class="panel"><h2>01 / Add your video</h2>
+<div class="drop"><div style="font-size:30px">⬆</div><strong>Choose a video file</strong><p class="muted">MP4, MOV, MKV, WEBM, AVI · Processed locally</p><input id="video" type="file" accept="video/*"></div><label>Or paste a YouTube link (only videos you own or are authorized to edit)</label><input id="youtube" type="url" placeholder="https://www.youtube.com/watch?v=…">
+<div class="row"><div><label>Number of clips</label><select id="count"><option>5</option><option selected>10</option><option>15</option><option>20</option><option>30</option></select></div>
+<div><label>Target clip length</label><select id="length"><option value="20">~20 seconds</option><option selected value="40">~40 seconds</option><option value="60">~60 seconds</option><option value="90">~90 seconds</option></select></div></div>
+<label>Export resolution</label><select id="quality"><option value="1080p" selected>1080 × 1920 · Full HD</option><option value="4K">2160 × 3840 · 4K (slower)</option></select>
+<button id="start" onclick="startJob()">✦ Generate my clips</button><div class="status" id="status">Ready when you are.</div>
+<p class="muted">First run may download the local Whisper speech model. Install FFmpeg and Python dependencies first. YouTube URL processing uses yt-dlp and may be limited by YouTube access rules. 4K export needs significant processing power.</p></section>
+<section class="panel"><h2>02 / What you get</h2>
+<div class="copy">✂️  AI-selected moments<br>🗣️  Speech transcription<br>📱  9:16 vertical Reels<br>💬  Burned-in subtitles<br>🎧  Loudness-normalized audio<br>⚡  Hooks, captions & hashtags<br>📦  Individual MP4 downloads</div>
+<h2 style="margin-top:24px">System check</h2><div class="muted" id="health">Checking local processing tools…</div>
+<p class="muted" style="margin-top:22px">Tip: For best results, choose a clear video with speech. The first MVP uses transcript-based highlight scoring; it does not promise virality.</p></section>
+</div><div class="clips" id="results"></div>
+</main>
+<script>
+let activeJob=null, poller=null;
+async function checkHealth(){try{let r=await fetch('/api/health'),d=await r.json();document.getElementById('health').innerHTML=`FFmpeg: ${d.ffmpeg?'✓ detected':'✗ missing'}<br>Whisper: ${d.whisper_installed?'✓ installed':'not installed yet (install requirements.txt)'}`;}catch(e){document.getElementById('health').textContent='Could not check local server.'}}
+async function startJob(){
+ const file=document.getElementById('video').files[0];const youtube=document.getElementById('youtube').value.trim();if(!file&&!youtube){alert('Choose a video file or paste a YouTube URL.');return}
+ const btn=document.getElementById('start');btn.disabled=true;document.getElementById('results').innerHTML='';
+ document.getElementById('status').textContent='Uploading video…';
+ const fd=new FormData();fd.append('clips',document.getElementById('count').value);fd.append('clip_seconds',document.getElementById('length').value);fd.append('quality',document.getElementById('quality').value);if(file)fd.append('video',file);if(youtube)fd.append('url',youtube);
+ try{const r=await fetch(file?'/api/jobs':'/api/jobs/url',{method:'POST',body:fd});const d=await r.json();if(!r.ok)throw new Error(d.detail||'Upload failed');activeJob=d.id;poller=setInterval(checkJob,2500);checkJob();}
+ catch(e){document.getElementById('status').textContent='Error: '+e.message;btn.disabled=false}
+}
+async function checkJob(){if(!activeJob)return;try{const r=await fetch('/api/jobs/'+activeJob),d=await r.json();document.getElementById('status').textContent=d.status+(d.error?' — '+d.error:'');if(d.status==='Complete'){clearInterval(poller);document.getElementById('start').disabled=false;showResults(d.clips)}if(d.status==='Error'){clearInterval(poller);document.getElementById('start').disabled=false}}catch(e){document.getElementById('status').textContent=e.message}}
+function esc(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function showResults(clips){const box=document.getElementById('results');box.innerHTML='<h2>Your clips</h2>'+clips.map((c,i)=>`<article class="clip"><div class="cliphead"><h3>REEL ${String(i+1).padStart(2,'0')}</h3><span class="time">${c.start}s – ${c.end}s · score ${c.score}</span></div><p class="muted">${esc(c.text)}</p><div class="copy"><b>HOOK</b><br>${esc(c.hook)}</div><div class="copy"><b>CAPTION</b><br>${esc(c.caption)}</div><div class="copy"><b>HASHTAGS</b><br>${esc(c.hashtags)}</div><a class="smallbtn" href="${c.file}">⬇ Download MP4</a><a class="smallbtn" href="${c.subtitle}">⬇ Download SRT</a><button class="smallbtn" onclick="copyText(${JSON.stringify(c.hook+'\\n\\n'+c.caption+'\\n\\n'+c.hashtags).replace(/</g,'\\\\u003c')})">Copy Instagram text</button></article>`).join('')}
+async function copyText(t){await navigator.clipboard.writeText(t);alert('Copied!')}
+checkHealth();
+</script></body></html>

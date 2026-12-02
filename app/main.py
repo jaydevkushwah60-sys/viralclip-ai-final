@@ -1,0 +1,253 @@
+import os, re, json, uuid, shutil, subprocess, threading
+from pathlib import Path
+from typing import Optional
+from fastapi import FastAPI, UploadFile, File, Form, HTTPException, BackgroundTasks
+from fastapi.responses import HTMLResponse, FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+
+BASE = Path(__file__).resolve().parent.parent
+WORK = BASE / "workspace"
+UPLOADS = WORK / "uploads"
+OUTPUTS = WORK / "outputs"
+for p in (UPLOADS, OUTPUTS):
+    p.mkdir(parents=True, exist_ok=True)
+
+app = FastAPI(title="ViralClip AI", version="0.1.0")
+app.mount("/static", StaticFiles(directory=str(BASE / "app" / "static")), name="static")
+JOBS = {}
+LOCK = threading.Lock()
+
+def run_cmd(args):
+    proc = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    if proc.returncode != 0:
+        raise RuntimeError(proc.stderr[-2500:] or "Command failed")
+    return proc.stdout
+
+def ffmpeg_check():
+    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+        raise RuntimeError("FFmpeg/ffprobe not found. Install FFmpeg and add it to PATH.")
+
+def video_info(path):
+    raw = run_cmd(["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=width,height", "-of", "json", str(path)])
+    data = json.loads(raw)
+    duration = float(data.get("format", {}).get("duration", 0))
+    video = next((s for s in data.get("streams", []) if s.get("width")), {})
+    return duration, int(video.get("width", 0)), int(video.get("height", 0))
+
+def transcribe(path):
+    model_name = os.getenv("WHISPER_MODEL", "base")
+    try:
+        from faster_whisper import WhisperModel
+        model = WhisperModel(model_name, device="cpu", compute_type="int8")
+        segments, _ = model.transcribe(str(path), vad_filter=True, word_timestamps=True)
+        result = []
+        for s in segments:
+            words = []
+            if s.words:
+                words = [{"word": w.word, "start": float(w.start), "end": float(w.end)} for w in s.words]
+            result.append({"start": float(s.start), "end": float(s.end), "text": s.text.strip(), "words": words})
+        return result, model_name
+    except ImportError:
+        return [], "not-installed"
+    except Exception as e:
+        return [], "error: " + str(e)
+
+def split_sentences(segments):
+    # Join Whisper segments into sentence-like units, retaining time bounds.
+    units, buf = [], None
+    for seg in segments:
+        if buf is None:
+            buf = {"start": seg["start"], "end": seg["end"], "text": seg["text"], "words": list(seg.get("words", []))}
+        else:
+            buf["end"] = seg["end"]
+            buf["text"] += " " + seg["text"]
+            buf["words"].extend(seg.get("words", []))
+        if re.search(r"""[.!?…]["']?$""", seg["text"].strip()) and buf:
+            units.append(buf); buf = None
+    if buf: units.append(buf)
+    return units
+
+def score_text(text):
+    t = text.lower()
+    score = min(len(t) / 90, 2.0)
+    if "?" in text: score += 1.1
+    if "!" in text: score += 0.8
+    cues = ["secret", "mistake", "never", "always", "why", "how", "because", "important", "truth", "actually",
+            "best", "worst", "learn", "remember", "imagine", "problem", "solution", "first", "finally", "stop"]
+    score += sum(0.35 for w in cues if re.search(r"\b"+re.escape(w)+r"\b", t))
+    return score
+
+def choose_clips(segments, target=40, max_clips=10, duration=0):
+    units = split_sentences(segments)
+    candidates = []
+    for i, u in enumerate(units):
+        start, end = u["start"], u["end"]
+        # Expand to a useful short-form window by adding adjacent transcript units.
+        left, right = max(0, i-1), min(len(units), i+3)
+        s, e = units[left]["start"], units[right-1]["end"]
+        if e-s < 12:
+            continue
+        if e-s > 90:
+            e = s + 90
+        text = " ".join(x["text"] for x in units[left:right])
+        if len(text.split()) < 18:
+            continue
+        candidates.append({"start": max(0, s), "end": min(e, s+target+25), "text": text, "score": score_text(text)})
+    candidates.sort(key=lambda x: x["score"], reverse=True)
+    picked = []
+    for c in candidates:
+        if all(c["end"] <= p["start"]-8 or c["start"] >= p["end"]+8 for p in picked):
+            picked.append(c)
+        if len(picked) >= max_clips: break
+    if not picked and duration > 0:
+        # Fallback: evenly spaced windows when speech could not be transcribed.
+        n = min(max_clips, max(1, int(duration // target)))
+        for i in range(n):
+            s = max(0, min(duration-target, i * max(1, (duration-target)//max(1,n-1))))
+            picked.append({"start": s, "end": min(duration, s+target), "text": "Highlight moment", "score": 0.1})
+    return sorted(picked, key=lambda x: x["start"])
+
+def make_copy(text, index):
+    clean = re.sub(r"\s+", " ", text).strip()
+    first = clean[:100].rstrip(" ,.;:")
+    hook = first if len(first) > 12 else f"Wait until you hear this: {first}"
+    caption = f"{first}... Save this and share it with someone who needs to hear it."
+    tags = "#reels #instagramreels #viralvideo #contentcreator #shortform #mustwatch #learnontiktok"
+    return {"hook": hook, "caption": caption, "hashtags": tags}
+
+def srt_time(seconds):
+    ms = int(max(0, seconds) * 1000)
+    h, ms = divmod(ms, 3600000); m, ms = divmod(ms, 60000); s, ms = divmod(ms, 1000)
+    return f"{h:02}:{m:02}:{s:02},{ms:03}"
+
+def make_srt(segments, start, end, out):
+    lines, idx = [], 1
+    for seg in segments:
+        a, b = max(start, seg["start"]), min(end, seg["end"])
+        if b <= a: continue
+        txt = seg["text"].replace("-->", "→").strip()
+        if not txt: continue
+        lines += [str(idx), f"{srt_time(a-start)} --> {srt_time(b-start)}", txt, ""]
+        idx += 1
+    Path(out).write_text("\n".join(lines), encoding="utf-8")
+
+def render_clip(source, clip, segments, outdir, idx, quality):
+    start, end = clip["start"], clip["end"]
+    duration = max(1, end-start)
+    srt = outdir / f"clip_{idx:02d}.srt"
+    make_srt(segments, start, end, srt)
+    # Use scale/crop to fill 9:16. Subtitle font is kept large and readable.
+    subtitle_path = str(srt).replace(chr(92), "/").replace(":", r"\:")
+    vf = f"scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,subtitles='{subtitle_path}'"
+    if quality == "4K":
+        vf = f"scale=2160:3840:force_original_aspect_ratio=increase,crop=2160:3840,subtitles='{subtitle_path}'"
+    out = outdir / f"reel_{idx:02d}.mp4"
+    run_cmd(["ffmpeg", "-y", "-ss", str(start), "-i", str(source), "-t", str(duration),
+             "-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
+             "-c:a", "aac", "-b:a", "256k", "-af", "loudnorm=I=-16:TP=-1.5:LRA=11",
+             "-movflags", "+faststart", str(out)])
+    return out, srt
+
+def download_authorized_youtube(url, job_id):
+    from urllib.parse import urlparse
+    host = (urlparse(url).hostname or "").lower()
+    allowed = {"youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be", "www.youtube-nocookie.com"}
+    if host not in allowed:
+        raise RuntimeError("Please provide a valid YouTube URL.")
+    try:
+        import yt_dlp
+    except ImportError:
+        raise RuntimeError("yt-dlp is not installed. Run: pip install -r requirements.txt")
+    outtmpl = str(UPLOADS / f"{job_id}.%(ext)s")
+    opts = {"outtmpl": outtmpl, "format": "bv*+ba/b", "merge_output_format": "mp4",
+            "noplaylist": True, "quiet": True, "no_warnings": True}
+    with yt_dlp.YoutubeDL(opts) as ydl:
+        info = ydl.extract_info(url, download=True)
+        prepared = ydl.prepare_filename(info)
+    candidates = [Path(prepared), Path(str(Path(prepared).with_suffix(".mp4")))]
+    source = next((x for x in candidates if x.exists()), None)
+    if source is None:
+        matches = list(UPLOADS.glob(f"{job_id}.*"))
+        source = matches[0] if matches else None
+    if source is None:
+        raise RuntimeError("Download completed but the video file could not be located.")
+    return source
+
+def process_job(job_id, source, max_clips, clip_seconds, quality):
+    try:
+        with LOCK: JOBS[job_id]["status"] = "Checking video"
+        ffmpeg_check()
+        duration, width, height = video_info(source)
+        with LOCK: JOBS[job_id].update({"status":"Transcribing audio", "duration":duration, "source_resolution":f"{width}x{height}"})
+        segments, model = transcribe(source)
+        clips = choose_clips(segments, target=clip_seconds, max_clips=max_clips, duration=duration)
+        if not clips:
+            raise RuntimeError("Could not find usable sections. Try another video or install faster-whisper.")
+        outdir = OUTPUTS / job_id
+        outdir.mkdir(parents=True, exist_ok=True)
+        results = []
+        for i, clip in enumerate(clips, 1):
+            with LOCK: JOBS[job_id]["status"] = f"Rendering clip {i}/{len(clips)}"
+            out, srt = render_clip(source, clip, segments, outdir, i, quality)
+            copy = make_copy(clip["text"], i)
+            results.append({"file": f"/download/{job_id}/{out.name}", "subtitle": f"/download/{job_id}/{srt.name}",
+                            "start": round(clip["start"],1), "end": round(clip["end"],1), "text":clip["text"],
+                            "score":round(clip["score"],2), **copy})
+        (outdir / "clips.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
+        with LOCK:
+            JOBS[job_id].update({"status":"Complete", "clips":results, "model":model, "error":None})
+    except Exception as e:
+        with LOCK: JOBS[job_id].update({"status":"Error", "error":str(e)})
+
+@app.get("/", response_class=HTMLResponse)
+def home():
+    return (BASE / "app" / "static" / "index.html").read_text(encoding="utf-8")
+
+@app.get("/api/health")
+def health():
+    return {"ok":True, "ffmpeg":bool(shutil.which("ffmpeg")), "whisper_installed":__import__("importlib").util.find_spec("faster_whisper") is not None}
+
+@app.post("/api/jobs")
+async def create_job(background_tasks: BackgroundTasks, video: UploadFile = File(...),
+                     clips: int = Form(10), clip_seconds: int = Form(40), quality: str = Form("1080p")):
+    if not video.filename:
+        raise HTTPException(400, "Choose a video file")
+    ext = Path(video.filename).suffix.lower()
+    if ext not in [".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"]:
+        raise HTTPException(400, "Unsupported video format")
+    job_id = uuid.uuid4().hex[:10]
+    dest = UPLOADS / f"{job_id}{ext}"
+    with dest.open("wb") as f:
+        shutil.copyfileobj(video.file, f)
+    with LOCK:
+        JOBS[job_id] = {"id":job_id, "status":"Queued", "clips":[], "error":None}
+    background_tasks.add_task(process_job, job_id, dest, max(1,min(clips,30)), max(15,min(clip_seconds,90)), "4K" if quality=="4K" else "1080p")
+    return {"id":job_id}
+
+@app.post("/api/jobs/url")
+async def create_url_job(background_tasks: BackgroundTasks, url: str = Form(...),
+                         clips: int = Form(10), clip_seconds: int = Form(40), quality: str = Form("1080p")):
+    job_id = uuid.uuid4().hex[:10]
+    with LOCK:
+        JOBS[job_id] = {"id": job_id, "status": "Downloading authorized video", "clips": [], "error": None}
+    def download_then_process():
+        try:
+            source = download_authorized_youtube(url.strip(), job_id)
+            process_job(job_id, source, max(1,min(clips,30)), max(15,min(clip_seconds,90)), "4K" if quality == "4K" else "1080p")
+        except Exception as e:
+            with LOCK: JOBS[job_id].update({"status":"Error", "error":str(e)})
+    background_tasks.add_task(download_then_process)
+    return {"id": job_id}
+
+@app.get("/api/jobs/{job_id}")
+def get_job(job_id: str):
+    with LOCK: data = JOBS.get(job_id)
+    if not data: raise HTTPException(404, "Job not found. The local app may have restarted.")
+    return data
+
+@app.get("/download/{job_id}/{filename}")
+def download(job_id: str, filename: str):
+    if ".." in filename or "/" in filename or "\\\\" in filename: raise HTTPException(400, "Invalid filename")
+    path = OUTPUTS / job_id / filename
+    if not path.exists(): raise HTTPException(404, "File not found")
+    return FileResponse(path, filename=filename)
