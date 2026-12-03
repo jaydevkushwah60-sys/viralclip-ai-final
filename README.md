@@ -13,11 +13,11 @@ A local-first, open-source starter app for turning videos you own or are authori
 - Windows desktop wrapper option using pywebview
 
 ## Important limits
-- This is an MVP, not a cloud-scale production service.
+- This is an MVP, not a cloud-scale production service. Render free instances may run out of memory or time out during video processing; local processing on a computer with adequate RAM is the most reliable option. A paid instance with enough RAM/CPU and persistent storage is needed for dependable hosted processing.
 - Use uploads or media you own / have permission to download and edit.
 - YouTube URL input uses yt-dlp for videos you own or are authorized to download/edit. It does not bypass DRM, private-video permissions, or access controls. YouTube terms and copyright still apply; if a URL cannot be downloaded, use your own authorized video export and upload it.
 - 4K output is only possible when the source has enough resolution. Rendering 4K from a low-resolution source does not create real detail.
-- Whisper model downloads require internet on first use; `tiny` is the fastest/lightest model. For better transcription use `small` or `medium` if your hardware can handle it.
+- Whisper model downloads require internet on first use; `tiny` is the default lightweight model, especially for constrained cloud instances. For better transcription use `small` or `medium` if your hardware can handle it.
 - Hook/caption/hashtag suggestions are local templates, not guaranteed viral performance.
 
 ## Requirements
