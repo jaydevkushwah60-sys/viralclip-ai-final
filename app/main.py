@@ -270,7 +270,7 @@ def health():
     return {"ok":storage_writable, "ffmpeg":bool(shutil.which("ffmpeg")),
             "whisper_installed":__import__("importlib").util.find_spec("faster_whisper") is not None,
             "storage_writable":storage_writable,
-            "persistent_storage_configured":os.getenv("VIRALCLIP_DATA_DIR") == "/var/data",
+            "persistent_storage_configured":os.getenv("VIRALCLIP_DATA_DIR") == "/var/data" and os.path.ismount(str(WORK)),
             "data_dir":str(WORK)}
 
 @app.post("/api/jobs")
