@@ -40,7 +40,7 @@ a{color:#b9a7ff;text-decoration:none}.smallbtn{width:auto;margin:10px 8px 0 0;pa
 </main>
 <script>
 let activeJob=null, poller=null, consecutivePollErrors=0;
-async function checkHealth(){try{let r=await fetch('/api/health'),d=await r.json();document.getElementById('health').innerHTML=`FFmpeg: \${d.ffmpeg?'✓ detected':'✗ missing'}<br>Whisper: \${d.whisper_installed?'✓ installed':'not installed yet (install requirements.txt)'}<br>Storage: \${d.storage_writable?'✓ writable':'✗ not writable'}<br>Persistent disk: \${d.persistent_storage_configured?'✓ configured':'not configured'}`;}catch(e){document.getElementById('health').textContent='Could not check local server.'}}
+async function checkHealth(){try{let r=await fetch('/api/health'),d=await r.json();document.getElementById('health').innerHTML=`FFmpeg: ${d.ffmpeg?'✓ detected':'✗ missing'}<br>Whisper: ${d.whisper_installed?'✓ installed':'not installed yet (install requirements.txt)'}<br>Storage: ${d.storage_writable?'✓ writable':'✗ not writable'}<br>Persistent disk: ${d.persistent_storage_configured?'✓ configured':'not configured'}`;}catch(e){document.getElementById('health').textContent='Could not check local server.'}}
 async function startJob(){
  const file=document.getElementById('video').files[0];const youtube=document.getElementById('youtube').value.trim();if(!file&&!youtube){alert('Choose a video file or paste a YouTube URL.');return}
  const btn=document.getElementById('start');btn.disabled=true;document.getElementById('results').innerHTML='';
