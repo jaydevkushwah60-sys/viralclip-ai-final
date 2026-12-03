@@ -129,24 +129,31 @@ def make_srt(segments, start, end, out):
         if not txt: continue
         lines += [str(idx), f"{srt_time(a-start)} --> {srt_time(b-start)}", txt, ""]
         idx += 1
+    # Do not create an empty SRT: FFmpeg's subtitles filter cannot parse it.
+    if idx == 1:
+        return False
     Path(out).write_text("\n".join(lines), encoding="utf-8")
+    return True
 
-def render_clip(source, clip, segments, outdir, idx, quality):
+def render_clip(source, clip, segments, outdir, idx, quality, captions=True):
     start, end = clip["start"], clip["end"]
     duration = max(1, end-start)
     srt = outdir / f"clip_{idx:02d}.srt"
-    make_srt(segments, start, end, srt)
-    # Use scale/crop to fill 9:16. Subtitle font is kept large and readable.
-    subtitle_path = str(srt).replace(chr(92), "/").replace(":", r"\:")
-    vf = f"scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,subtitles='{subtitle_path}'"
+    has_subtitles = captions and make_srt(segments, start, end, srt)
+    # Scale/crop always; add subtitles only when a valid SRT was generated.
     if quality == "4K":
-        vf = f"scale=2160:3840:force_original_aspect_ratio=increase,crop=2160:3840,subtitles='{subtitle_path}'"
+        vf = "scale=2160:3840:force_original_aspect_ratio=increase,crop=2160:3840"
+    else:
+        vf = "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920"
+    if has_subtitles:
+        subtitle_path = str(srt).replace(chr(92), "/").replace(":", r"\\:")
+        vf += f",subtitles='{subtitle_path}'"
     out = outdir / f"reel_{idx:02d}.mp4"
     run_cmd(["ffmpeg", "-y", "-ss", str(start), "-i", str(source), "-t", str(duration),
              "-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
              "-c:a", "aac", "-b:a", "256k", "-af", "loudnorm=I=-16:TP=-1.5:LRA=11",
              "-movflags", "+faststart", str(out)])
-    return out, srt
+    return out, srt if has_subtitles else None
 
 def download_authorized_youtube(url, job_id):
     from urllib.parse import urlparse
@@ -173,7 +180,7 @@ def download_authorized_youtube(url, job_id):
         raise RuntimeError("Download completed but the video file could not be located.")
     return source
 
-def process_job(job_id, source, max_clips, clip_seconds, quality):
+def process_job(job_id, source, max_clips, clip_seconds, quality, captions=True):
     try:
         with LOCK: JOBS[job_id]["status"] = "Checking video"
         ffmpeg_check()
@@ -188,9 +195,9 @@ def process_job(job_id, source, max_clips, clip_seconds, quality):
         results = []
         for i, clip in enumerate(clips, 1):
             with LOCK: JOBS[job_id]["status"] = f"Rendering clip {i}/{len(clips)}"
-            out, srt = render_clip(source, clip, segments, outdir, i, quality)
+            out, srt = render_clip(source, clip, segments, outdir, i, quality, captions)
             copy = make_copy(clip["text"], i)
-            results.append({"file": f"/download/{job_id}/{out.name}", "subtitle": f"/download/{job_id}/{srt.name}",
+            results.append({"file": f"/download/{job_id}/{out.name}", "subtitle": f"/download/{job_id}/{srt.name}" if srt else None,
                             "start": round(clip["start"],1), "end": round(clip["end"],1), "text":clip["text"],
                             "score":round(clip["score"],2), **copy})
         (outdir / "clips.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
@@ -209,7 +216,8 @@ def health():
 
 @app.post("/api/jobs")
 async def create_job(background_tasks: BackgroundTasks, video: UploadFile = File(...),
-                     clips: int = Form(10), clip_seconds: int = Form(40), quality: str = Form("1080p")):
+                     clips: int = Form(10), clip_seconds: int = Form(40), quality: str = Form("1080p"),
+                     captions: bool = Form(True)):
     if not video.filename:
         raise HTTPException(400, "Choose a video file")
     ext = Path(video.filename).suffix.lower()
@@ -221,19 +229,20 @@ async def create_job(background_tasks: BackgroundTasks, video: UploadFile = File
         shutil.copyfileobj(video.file, f)
     with LOCK:
         JOBS[job_id] = {"id":job_id, "status":"Queued", "clips":[], "error":None}
-    background_tasks.add_task(process_job, job_id, dest, max(1,min(clips,30)), max(15,min(clip_seconds,90)), "4K" if quality=="4K" else "1080p")
+    background_tasks.add_task(process_job, job_id, dest, max(1,min(clips,30)), max(15,min(clip_seconds,90)), "4K" if quality=="4K" else "1080p", captions)
     return {"id":job_id}
 
 @app.post("/api/jobs/url")
 async def create_url_job(background_tasks: BackgroundTasks, url: str = Form(...),
-                         clips: int = Form(10), clip_seconds: int = Form(40), quality: str = Form("1080p")):
+                         clips: int = Form(10), clip_seconds: int = Form(40), quality: str = Form("1080p"),
+                         captions: bool = Form(True)):
     job_id = uuid.uuid4().hex[:10]
     with LOCK:
         JOBS[job_id] = {"id": job_id, "status": "Downloading authorized video", "clips": [], "error": None}
     def download_then_process():
         try:
             source = download_authorized_youtube(url.strip(), job_id)
-            process_job(job_id, source, max(1,min(clips,30)), max(15,min(clip_seconds,90)), "4K" if quality == "4K" else "1080p")
+            process_job(job_id, source, max(1,min(clips,30)), max(15,min(clip_seconds,90)), "4K" if quality == "4K" else "1080p", captions)
         except Exception as e:
             with LOCK: JOBS[job_id].update({"status":"Error", "error":str(e)})
     background_tasks.add_task(download_then_process)
