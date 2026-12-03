@@ -46,17 +46,18 @@ python desktop_app.py
 ```
 It starts the same local app and opens it in a native window. If pywebview is not installed, use the browser mode.
 
-## Better transcription
-Set environment variable before launch:
-```bash
-# Windows PowerShell
-$env:WHISPER_MODEL="small"
-python run.py
+## Better transcription and NVIDIA GPU
 
-# macOS/Linux
-WHISPER_MODEL=small python run.py
+Local mode defaults to the `small` Whisper model. With `WHISPER_DEVICE=auto` (the default), ViralClip AI tries NVIDIA CUDA with FP16 first, then safely falls back to CPU INT8 if CUDA/cuDNN is unavailable or the GPU cannot load the model. Render Free remains on `tiny` and CPU to avoid exhausting hosted memory.
+
+For Windows PowerShell:
+```powershell
+$env:WHISPER_MODEL="small"
+$env:WHISPER_DEVICE="auto"
+python run.py
 ```
-Model options: tiny, base, small, medium, large-v3. Choose according to RAM/GPU.
+
+Model options: tiny, base, small, medium, large-v3. With 8 GB system RAM, start with `small`; try `medium` only after confirming sufficient free RAM and GPU VRAM. GPU inference with faster-whisper requires NVIDIA CUDA 12 cuBLAS and cuDNN 9 runtime libraries. See the [faster-whisper GPU requirements](https://github.com/SYSTRAN/faster-whisper#gpu). If these libraries are missing, auto mode continues on CPU rather than failing.
 
 ## Processing notes
 - Video processing runs locally on your computer.
