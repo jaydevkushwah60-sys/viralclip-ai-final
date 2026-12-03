@@ -61,7 +61,7 @@ async function checkJob(){
   if(d.status==='Error'){clearInterval(poller);document.getElementById('start').disabled=false}
  }catch(e){
   consecutivePollErrors++;
-  if(consecutivePollErrors<8){document.getElementById('status').textContent=e.message+' (retry '+consecutivePollErrors+'/7)';return;}
+  if(consecutivePollErrors<31){document.getElementById('status').textContent=e.message+' (retry '+consecutivePollErrors+'/30)';return;}
   clearInterval(poller);
   document.getElementById('status').textContent='Status check stopped: '+e.message+' Please submit the video again if the server restarted.';
   document.getElementById('start').disabled=false;
