@@ -13,7 +13,7 @@ A local-first, open-source starter app for turning videos you own or are authori
 - Windows desktop wrapper option using pywebview
 
 ## Important limits
-- This is an MVP, not a cloud-scale production service. Render free instances may run out of memory or time out during video processing; local processing on a computer with adequate RAM is the most reliable option. A paid instance with enough RAM/CPU and persistent storage is needed for dependable hosted processing.
+- This is an MVP, not a cloud-scale production service. For hosted persistence, create a Render persistent disk mounted at `/var/data` and set `VIRALCLIP_DATA_DIR=/var/data`; without that disk, jobs, uploads, and outputs can be lost on restart. Render free instances may sleep, run out of memory, or time out during video processing. BackgroundTasks are process-local; interrupted jobs are marked failed on restart. Durable queue workers and object storage are needed before production-scale use.
 - Use uploads or media you own / have permission to download and edit.
 - YouTube URL input uses yt-dlp for videos you own or are authorized to download/edit. It does not bypass DRM, private-video permissions, or access controls. YouTube terms and copyright still apply; if a URL cannot be downloaded, use your own authorized video export and upload it.
 - 4K output is only possible when the source has enough resolution. Rendering 4K from a low-resolution source does not create real detail.
@@ -60,6 +60,6 @@ Model options: tiny, base, small, medium, large-v3. Choose according to RAM/GPU.
 
 ## Processing notes
 - Video processing runs locally on your computer.
-- Uploads and generated files are stored under `workspace/`.
+- Uploads, generated files, and SQLite job records are stored under `VIRALCLIP_DATA_DIR` when set, otherwise under `workspace/`.
 - Do not close the app while a job is running.
 - For very long videos, ensure sufficient disk space.
