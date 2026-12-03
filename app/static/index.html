@@ -31,7 +31,7 @@ a{color:#b9a7ff;text-decoration:none}.smallbtn{width:auto;margin:10px 8px 0 0;pa
 <label>Export resolution</label><select id="quality"><option value="1080p" selected>1080 × 1920 · Full HD</option><option value="4K">2160 × 3840 · 4K (slower)</option></select>
 <label class="toggle"><input id="captions" type="checkbox" checked> Add automatic captions (uncheck for clean video)</label>
 <button id="start" onclick="startJob()">✦ Generate my clips</button><div class="status" id="status">Ready when you are.</div>
-<p class="muted">First run may download the local Whisper speech model. Install FFmpeg and Python dependencies first. YouTube URL processing uses yt-dlp and may be limited by YouTube access rules. 4K export needs significant processing power.</p></section>
+<p class="muted">Free hosted mode: max 80 MB per video, 5 minutes, 5 clips and 720p. Files are temporary on Render — download every finished clip before the service sleeps or restarts. For longer videos, full-resolution exports and dependable local storage, run the app on your own computer. YouTube URL processing is only for videos you own or are authorized to edit.</p></section>
 <section class="panel"><h2>02 / What you get</h2>
 <div class="copy">✂️  AI-selected moments<br>🗣️  Speech transcription<br>📱  9:16 vertical Reels<br>💬  Burned-in subtitles<br>🎧  Loudness-normalized audio<br>⚡  Hooks, captions & hashtags<br>📦  Individual MP4 downloads</div>
 <h2 style="margin-top:24px">System check</h2><div class="muted" id="health">Checking local processing tools…</div>
@@ -40,7 +40,7 @@ a{color:#b9a7ff;text-decoration:none}.smallbtn{width:auto;margin:10px 8px 0 0;pa
 </main>
 <script>
 let activeJob=null, poller=null, consecutivePollErrors=0;
-async function checkHealth(){try{let r=await fetch('/api/health'),d=await r.json();document.getElementById('health').innerHTML=`FFmpeg: ${d.ffmpeg?'✓ detected':'✗ missing'}<br>Whisper: ${d.whisper_installed?'✓ installed':'not installed yet (install requirements.txt)'}<br>Storage: ${d.storage_writable?'✓ writable':'✗ not writable'}<br>Persistent disk: ${d.persistent_storage_configured?'✓ configured':'not configured'}`;}catch(e){document.getElementById('health').textContent='Could not check local server.'}}
+async function checkHealth(){try{let r=await fetch('/api/health'),d=await r.json();document.getElementById('health').innerHTML=`FFmpeg: ${d.ffmpeg?'✓ detected':'✗ missing'}<br>Whisper: ${d.whisper_installed?'✓ installed':'not installed yet (install requirements.txt)'}<br>Storage: ${d.storage_writable?'✓ writable':'✗ not writable'}<br>Mode: ${d.free_mode?'Free hosted · temporary storage':'Local / custom'}<br>${d.free_mode?'Limits: '+d.max_upload_mb+' MB · '+Math.round(d.max_video_seconds/60)+' min · max 5 clips · 720p<br>'+esc(d.storage_note):'Files stay on your computer.'}`;}catch(e){document.getElementById('health').textContent='Could not check server.'}}
 async function startJob(){
  const file=document.getElementById('video').files[0];const youtube=document.getElementById('youtube').value.trim();if(!file&&!youtube){alert('Choose a video file or paste a YouTube URL.');return}
  const btn=document.getElementById('start');btn.disabled=true;document.getElementById('results').innerHTML='';
