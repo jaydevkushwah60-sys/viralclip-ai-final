@@ -6,7 +6,8 @@ from fastapi.responses import HTMLResponse, FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 BASE = Path(__file__).resolve().parent.parent
-WORK = BASE / "workspace"
+# Set VIRALCLIP_DATA_DIR to a mounted persistent disk path on hosted deployments.
+WORK = Path(os.getenv("VIRALCLIP_DATA_DIR", str(BASE / "workspace"))).expanduser()
 UPLOADS = WORK / "uploads"
 OUTPUTS = WORK / "outputs"
 for p in (UPLOADS, OUTPUTS):
@@ -49,6 +50,20 @@ def read_job(job_id):
     return json.loads(row[0]) if row else None
 
 init_job_store()
+
+# BackgroundTasks cannot survive a server restart. Mark interrupted work clearly.
+def mark_interrupted_jobs():
+    active = ("Queued", "Checking video", "Transcribing audio", "Downloading authorized video")
+    with sqlite3.connect(str(DB_PATH), timeout=30) as conn:
+        for job_id, raw in conn.execute("SELECT id, data FROM jobs").fetchall():
+            data = json.loads(raw)
+            status = str(data.get("status", ""))
+            if status in active or status.startswith("Rendering clip "):
+                data.update(status="Error", error="Processing was interrupted by a server restart. Please submit the video again.")
+                conn.execute("UPDATE jobs SET data = ? WHERE id = ?",
+                             (json.dumps(data, ensure_ascii=False), job_id))
+
+mark_interrupted_jobs()
 
 def run_cmd(args):
     proc = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -244,7 +259,19 @@ def home():
 
 @app.get("/api/health")
 def health():
-    return {"ok":True, "ffmpeg":bool(shutil.which("ffmpeg")), "whisper_installed":__import__("importlib").util.find_spec("faster_whisper") is not None}
+    try:
+        WORK.mkdir(parents=True, exist_ok=True)
+        probe = WORK / ".write-check"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink(missing_ok=True)
+        storage_writable = True
+    except Exception:
+        storage_writable = False
+    return {"ok":storage_writable, "ffmpeg":bool(shutil.which("ffmpeg")),
+            "whisper_installed":__import__("importlib").util.find_spec("faster_whisper") is not None,
+            "storage_writable":storage_writable,
+            "persistent_storage_configured":os.getenv("VIRALCLIP_DATA_DIR") == "/var/data",
+            "data_dir":str(WORK)}
 
 @app.post("/api/jobs")
 async def create_job(background_tasks: BackgroundTasks, video: UploadFile = File(...),
