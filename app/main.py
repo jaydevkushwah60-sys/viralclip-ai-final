@@ -1,4 +1,4 @@
-import os, re, json, uuid, shutil, subprocess, threading
+import os, re, json, uuid, shutil, subprocess, threading, sqlite3
 from pathlib import Path
 from typing import Optional
 from fastapi import FastAPI, UploadFile, File, Form, HTTPException, BackgroundTasks
@@ -14,8 +14,41 @@ for p in (UPLOADS, OUTPUTS):
 
 app = FastAPI(title="ViralClip AI", version="0.1.0")
 app.mount("/static", StaticFiles(directory=str(BASE / "app" / "static")), name="static")
-JOBS = {}
-LOCK = threading.Lock()
+DB_PATH = WORK / "jobs.sqlite3"
+
+def init_job_store():
+    # SQLite is shared by app workers, unlike a process-local Python dictionary.
+    with sqlite3.connect(str(DB_PATH), timeout=30) as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS jobs (
+                id TEXT PRIMARY KEY,
+                data TEXT NOT NULL
+            )
+        """)
+
+def create_job(job_id, data):
+    with sqlite3.connect(str(DB_PATH), timeout=30) as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO jobs (id, data) VALUES (?, ?)",
+            (job_id, json.dumps(data, ensure_ascii=False))
+        )
+
+def update_job(job_id, **fields):
+    with sqlite3.connect(str(DB_PATH), timeout=30) as conn:
+        row = conn.execute("SELECT data FROM jobs WHERE id = ?", (job_id,)).fetchone()
+        if row is None:
+            return
+        data = json.loads(row[0])
+        data.update(fields)
+        conn.execute("UPDATE jobs SET data = ? WHERE id = ?",
+                     (json.dumps(data, ensure_ascii=False), job_id))
+
+def read_job(job_id):
+    with sqlite3.connect(str(DB_PATH), timeout=30) as conn:
+        row = conn.execute("SELECT data FROM jobs WHERE id = ?", (job_id,)).fetchone()
+    return json.loads(row[0]) if row else None
+
+init_job_store()
 
 def run_cmd(args):
     proc = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
@@ -182,10 +215,10 @@ def download_authorized_youtube(url, job_id):
 
 def process_job(job_id, source, max_clips, clip_seconds, quality, captions=True):
     try:
-        with LOCK: JOBS[job_id]["status"] = "Checking video"
+        update_job(job_id, status="Checking video")
         ffmpeg_check()
         duration, width, height = video_info(source)
-        with LOCK: JOBS[job_id].update({"status":"Transcribing audio", "duration":duration, "source_resolution":f"{width}x{height}"})
+        update_job(job_id, status="Transcribing audio", duration=duration, source_resolution=f"{width}x{height}")
         segments, model = transcribe(source)
         clips = choose_clips(segments, target=clip_seconds, max_clips=max_clips, duration=duration)
         if not clips:
@@ -194,17 +227,16 @@ def process_job(job_id, source, max_clips, clip_seconds, quality, captions=True)
         outdir.mkdir(parents=True, exist_ok=True)
         results = []
         for i, clip in enumerate(clips, 1):
-            with LOCK: JOBS[job_id]["status"] = f"Rendering clip {i}/{len(clips)}"
+            update_job(job_id, status=f"Rendering clip {i}/{len(clips)}")
             out, srt = render_clip(source, clip, segments, outdir, i, quality, captions)
             copy = make_copy(clip["text"], i)
             results.append({"file": f"/download/{job_id}/{out.name}", "subtitle": f"/download/{job_id}/{srt.name}" if srt else None,
                             "start": round(clip["start"],1), "end": round(clip["end"],1), "text":clip["text"],
                             "score":round(clip["score"],2), **copy})
         (outdir / "clips.json").write_text(json.dumps(results, indent=2), encoding="utf-8")
-        with LOCK:
-            JOBS[job_id].update({"status":"Complete", "clips":results, "model":model, "error":None})
+        update_job(job_id, status="Complete", clips=results, model=model, error=None)
     except Exception as e:
-        with LOCK: JOBS[job_id].update({"status":"Error", "error":str(e)})
+        update_job(job_id, status="Error", error=str(e))
 
 @app.get("/", response_class=HTMLResponse)
 def home():
@@ -227,8 +259,7 @@ async def create_job(background_tasks: BackgroundTasks, video: UploadFile = File
     dest = UPLOADS / f"{job_id}{ext}"
     with dest.open("wb") as f:
         shutil.copyfileobj(video.file, f)
-    with LOCK:
-        JOBS[job_id] = {"id":job_id, "status":"Queued", "clips":[], "error":None}
+    create_job(job_id, {"id":job_id, "status":"Queued", "clips":[], "error":None})
     background_tasks.add_task(process_job, job_id, dest, max(1,min(clips,30)), max(15,min(clip_seconds,90)), "4K" if quality=="4K" else "1080p", captions)
     return {"id":job_id}
 
@@ -237,21 +268,20 @@ async def create_url_job(background_tasks: BackgroundTasks, url: str = Form(...)
                          clips: int = Form(10), clip_seconds: int = Form(40), quality: str = Form("1080p"),
                          captions: bool = Form(True)):
     job_id = uuid.uuid4().hex[:10]
-    with LOCK:
-        JOBS[job_id] = {"id": job_id, "status": "Downloading authorized video", "clips": [], "error": None}
+    create_job(job_id, {"id": job_id, "status": "Downloading authorized video", "clips": [], "error": None})
     def download_then_process():
         try:
             source = download_authorized_youtube(url.strip(), job_id)
             process_job(job_id, source, max(1,min(clips,30)), max(15,min(clip_seconds,90)), "4K" if quality == "4K" else "1080p", captions)
         except Exception as e:
-            with LOCK: JOBS[job_id].update({"status":"Error", "error":str(e)})
+            update_job(job_id, status="Error", error=str(e))
     background_tasks.add_task(download_then_process)
     return {"id": job_id}
 
 @app.get("/api/jobs/{job_id}")
 def get_job(job_id: str):
-    with LOCK: data = JOBS.get(job_id)
-    if not data: raise HTTPException(404, "Job not found. The local app may have restarted.")
+    data = read_job(job_id)
+    if not data: raise HTTPException(404, "Job not found. Please start a new clip job.")
     return data
 
 @app.get("/download/{job_id}/{filename}")
