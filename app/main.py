@@ -89,23 +89,45 @@ def video_info(path):
 
 _WHISPER_MODEL = None
 _WHISPER_MODEL_NAME = None
+_WHISPER_MODEL_DEVICE = None
 _WHISPER_LOCK = threading.Lock()
 
 def transcribe(path):
-    global _WHISPER_MODEL, _WHISPER_MODEL_NAME
-    model_name = os.getenv("WHISPER_MODEL", "tiny")
+    global _WHISPER_MODEL, _WHISPER_MODEL_NAME, _WHISPER_MODEL_DEVICE
+    # Local use defaults to the better small model; Render Free stays on tiny
+    # to reduce the chance of exhausting its limited memory.
+    model_name = os.getenv("WHISPER_MODEL", "tiny" if FREE_MODE else "small")
+    device_pref = os.getenv("WHISPER_DEVICE", "auto").lower()
     try:
         from faster_whisper import WhisperModel
-        # Reuse the model between jobs so repeated requests skip model loading.
+        # Cache the model between jobs. In auto mode, prefer NVIDIA CUDA FP16,
+        # but fall back to CPU INT8 if CUDA/cuDNN is unavailable or VRAM is low.
         with _WHISPER_LOCK:
-            if _WHISPER_MODEL is None or _WHISPER_MODEL_NAME != model_name:
-                _WHISPER_MODEL = WhisperModel(
-                    model_name, device="cpu", compute_type="int8",
-                    cpu_threads=1 if FREE_MODE else max(1, os.cpu_count() or 1),
-                    num_workers=1
-                )
-                _WHISPER_MODEL_NAME = model_name
+            if (_WHISPER_MODEL is None or _WHISPER_MODEL_NAME != model_name
+                    or (_WHISPER_MODEL_DEVICE is None)):
+                _WHISPER_MODEL = None
+                _WHISPER_MODEL_NAME = None
+                _WHISPER_MODEL_DEVICE = None
+                attempts = ([("cuda", "float16"), ("cpu", "int8")]
+                            if device_pref == "auto"
+                            else [(device_pref, "float16" if device_pref == "cuda" else "int8")])
+                last_error = None
+                for device, compute_type in attempts:
+                    try:
+                        _WHISPER_MODEL = WhisperModel(
+                            model_name, device=device, compute_type=compute_type,
+                            cpu_threads=max(1, os.cpu_count() or 1),
+                            num_workers=1
+                        )
+                        _WHISPER_MODEL_NAME = model_name
+                        _WHISPER_MODEL_DEVICE = device
+                        break
+                    except Exception as load_error:
+                        last_error = load_error
+                if _WHISPER_MODEL is None:
+                    raise RuntimeError(f"Could not load Whisper on {device_pref}: {last_error}")
             model = _WHISPER_MODEL
+            actual_device = _WHISPER_MODEL_DEVICE
         segments, _ = model.transcribe(
             str(path), vad_filter=True, word_timestamps=True
         )
@@ -115,7 +137,7 @@ def transcribe(path):
             if s.words:
                 words = [{"word": w.word, "start": float(w.start), "end": float(w.end)} for w in s.words]
             result.append({"start": float(s.start), "end": float(s.end), "text": s.text.strip(), "words": words})
-        return result, model_name
+        return result, f"{model_name} ({actual_device})"
     except ImportError:
         return [], "not-installed"
     except Exception as e:
