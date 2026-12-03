@@ -97,7 +97,7 @@ def transcribe(path):
     # Local use defaults to the better small model; Render Free stays on tiny
     # to reduce the chance of exhausting its limited memory.
     model_name = os.getenv("WHISPER_MODEL", "tiny" if FREE_MODE else "small")
-    device_pref = os.getenv("WHISPER_DEVICE", "auto").lower()
+    device_pref = os.getenv("WHISPER_DEVICE", "cpu").lower()
     try:
         from faster_whisper import WhisperModel
         # Cache the model between jobs. In auto mode, prefer NVIDIA CUDA FP16,
