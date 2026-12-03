@@ -107,8 +107,7 @@ def transcribe(path):
                 _WHISPER_MODEL_NAME = model_name
             model = _WHISPER_MODEL
         segments, _ = model.transcribe(
-            str(path), vad_filter=True, word_timestamps=False,
-            beam_size=1, best_of=1, condition_on_previous_text=False
+            str(path), vad_filter=True, word_timestamps=True
         )
         result = []
         for s in segments:
@@ -213,7 +212,7 @@ def render_clip(source, clip, segments, outdir, idx, quality, captions=True):
     # Scale/crop always; add subtitles only when a valid SRT was generated.
     if quality == "4K" and not FREE_MODE:
         vf = "scale=2160:3840:force_original_aspect_ratio=increase,crop=2160:3840"
-    elif quality == "720p" or FREE_MODE:
+    elif quality == "720p":
         vf = "scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280"
     else:
         vf = "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920"
@@ -221,9 +220,9 @@ def render_clip(source, clip, segments, outdir, idx, quality, captions=True):
         subtitle_path = str(srt).replace(chr(92), "/").replace(":", r"\\:")
         vf += f",subtitles='{subtitle_path}'"
     out = outdir / f"reel_{idx:02d}.mp4"
-    run_cmd(["ffmpeg", "-y", "-threads", "1" if FREE_MODE else "0", "-ss", str(start), "-i", str(source), "-t", str(duration),
-             "-vf", vf, "-c:v", "libx264", "-preset", "ultrafast" if FREE_MODE else "veryfast", "-crf", "24" if FREE_MODE else "19",
-             "-c:a", "aac", "-b:a", "96k" if FREE_MODE else "256k",
+    run_cmd(["ffmpeg", "-y", "-threads", "0", "-ss", str(start), "-i", str(source), "-t", str(duration),
+             "-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
+             "-c:a", "aac", "-b:a", "256k", "-af", "loudnorm=I=-16:TP=-1.5:LRA=11",
              "-movflags", "+faststart", str(out)])
     return out, srt if has_subtitles else None
 
@@ -304,10 +303,10 @@ def health():
             "storage_writable":storage_writable, "free_mode":FREE_MODE,
             "max_upload_mb":MAX_UPLOAD_BYTES // (1024 * 1024),
             "max_video_seconds":MAX_VIDEO_SECONDS,
-            "fast_mode":FREE_MODE,
-            "max_clips":3 if FREE_MODE else 30,
-            "max_clip_seconds":40 if FREE_MODE else 90,
-            "transcription_decode":"beam_size=1; word timestamps off" if FREE_MODE else "default",
+            "quality_mode":True,
+            "max_clips":5 if FREE_MODE else 30,
+            "max_clip_seconds":60 if FREE_MODE else 90,
+            "transcription_decode":"standard accuracy with word timestamps",
             "persistent_storage_configured":os.getenv("VIRALCLIP_DATA_DIR") == "/var/data" and os.path.ismount(str(WORK)),
             "storage_note":"Temporary storage: download finished clips before the service sleeps or restarts." if FREE_MODE else "Local storage path.",
             "data_dir":str(WORK)}
@@ -332,8 +331,8 @@ async def create_job(background_tasks: BackgroundTasks, video: UploadFile = File
         shutil.copyfileobj(video.file, f)
     save_job_record(job_id, {"id":job_id, "status":"Queued", "clips":[], "error":None})
     background_tasks.add_task(process_job, job_id, dest,
-                              max(1, min(clips, 3 if FREE_MODE else 30)),
-                              max(15, min(clip_seconds, 40 if FREE_MODE else 90)),
+                              max(1, min(clips, 5 if FREE_MODE else 30)),
+                              max(15, min(clip_seconds, 60 if FREE_MODE else 90)),
                               "720p" if FREE_MODE else ("4K" if quality=="4K" else "1080p"), captions)
     return {"id":job_id}
 
@@ -347,8 +346,8 @@ async def create_url_job(background_tasks: BackgroundTasks, url: str = Form(...)
         try:
             source = download_authorized_youtube(url.strip(), job_id)
             process_job(job_id, source,
-                        max(1, min(clips, 3 if FREE_MODE else 30)),
-                        max(15, min(clip_seconds, 40 if FREE_MODE else 90)),
+                        max(1, min(clips, 5 if FREE_MODE else 30)),
+                        max(15, min(clip_seconds, 60 if FREE_MODE else 90)),
                         "720p" if FREE_MODE else ("4K" if quality == "4K" else "1080p"), captions)
         except Exception as e:
             update_job(job_id, status="Error", error=str(e))
