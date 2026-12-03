@@ -48,16 +48,16 @@ It starts the same local app and opens it in a native window. If pywebview is no
 
 ## Better transcription and NVIDIA GPU
 
-Local mode defaults to the `small` Whisper model. With `WHISPER_DEVICE=auto` (the default), ViralClip AI tries NVIDIA CUDA with FP16 first, then safely falls back to CPU INT8 if CUDA/cuDNN is unavailable or the GPU cannot load the model. Render Free remains on `tiny` and CPU to avoid exhausting hosted memory.
+Local mode defaults to the `small` Whisper model with CPU INT8. This is the reliable setting for an 8 GB PC with an older GeForce GT 730: GT 730 cards have multiple hardware variants, and this generation may not work with the current CUDA 12/cuDNN 9 stack required by current faster-whisper/CTranslate2 releases. The GT 730 can still drive the display; do not assume its 4 GB VRAM means it can accelerate Whisper.
 
 For Windows PowerShell:
 ```powershell
 $env:WHISPER_MODEL="small"
-$env:WHISPER_DEVICE="auto"
+$env:WHISPER_DEVICE="cpu"
 python run.py
 ```
 
-Model options: tiny, base, small, medium, large-v3. With 8 GB system RAM, start with `small`; try `medium` only after confirming sufficient free RAM and GPU VRAM. GPU inference with faster-whisper requires NVIDIA CUDA 12 cuBLAS and cuDNN 9 runtime libraries. See the [faster-whisper GPU requirements](https://github.com/SYSTRAN/faster-whisper#gpu). If these libraries are missing, auto mode continues on CPU rather than failing.
+Model options: tiny, base, small, medium, large-v3. On 8 GB system RAM, use `small` first and close other heavy applications while processing. If memory pressure or paging makes the PC unresponsive, use `base`. Do not select `medium` or `large-v3` on this machine as a default. Current faster-whisper GPU inference requires NVIDIA CUDA 12 cuBLAS and cuDNN 9 runtime libraries; see the [faster-whisper GPU requirements](https://github.com/SYSTRAN/faster-whisper#gpu).
 
 ## Processing notes
 - Video processing runs locally on your computer.
