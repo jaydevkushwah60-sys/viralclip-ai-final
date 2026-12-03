@@ -26,7 +26,7 @@ def init_job_store():
             )
         """)
 
-def create_job(job_id, data):
+def save_job_record(job_id, data):
     with sqlite3.connect(str(DB_PATH), timeout=30) as conn:
         conn.execute(
             "INSERT OR REPLACE INTO jobs (id, data) VALUES (?, ?)",
@@ -68,7 +68,7 @@ def video_info(path):
     return duration, int(video.get("width", 0)), int(video.get("height", 0))
 
 def transcribe(path):
-    model_name = os.getenv("WHISPER_MODEL", "base")
+    model_name = os.getenv("WHISPER_MODEL", "tiny")
     try:
         from faster_whisper import WhisperModel
         model = WhisperModel(model_name, device="cpu", compute_type="int8")
@@ -259,7 +259,7 @@ async def create_job(background_tasks: BackgroundTasks, video: UploadFile = File
     dest = UPLOADS / f"{job_id}{ext}"
     with dest.open("wb") as f:
         shutil.copyfileobj(video.file, f)
-    create_job(job_id, {"id":job_id, "status":"Queued", "clips":[], "error":None})
+    save_job_record(job_id, {"id":job_id, "status":"Queued", "clips":[], "error":None})
     background_tasks.add_task(process_job, job_id, dest, max(1,min(clips,30)), max(15,min(clip_seconds,90)), "4K" if quality=="4K" else "1080p", captions)
     return {"id":job_id}
 
@@ -268,7 +268,7 @@ async def create_url_job(background_tasks: BackgroundTasks, url: str = Form(...)
                          clips: int = Form(10), clip_seconds: int = Form(40), quality: str = Form("1080p"),
                          captions: bool = Form(True)):
     job_id = uuid.uuid4().hex[:10]
-    create_job(job_id, {"id": job_id, "status": "Downloading authorized video", "clips": [], "error": None})
+    save_job_record(job_id, {"id": job_id, "status": "Downloading authorized video", "clips": [], "error": None})
     def download_then_process():
         try:
             source = download_authorized_youtube(url.strip(), job_id)
