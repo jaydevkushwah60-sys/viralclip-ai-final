@@ -49,7 +49,21 @@ async function startJob(){
  try{const r=await fetch(file?'/api/jobs':'/api/jobs/url',{method:'POST',body:fd});const d=await r.json();if(!r.ok)throw new Error(d.detail||'Upload failed');activeJob=d.id;poller=setInterval(checkJob,2500);checkJob();}
  catch(e){document.getElementById('status').textContent='Error: '+e.message;btn.disabled=false}
 }
-async function checkJob(){if(!activeJob)return;try{const r=await fetch('/api/jobs/'+activeJob),d=await r.json();document.getElementById('status').textContent=d.status+(d.error?' — '+d.error:'');if(d.status==='Complete'){clearInterval(poller);document.getElementById('start').disabled=false;showResults(d.clips)}if(d.status==='Error'){clearInterval(poller);document.getElementById('start').disabled=false}}catch(e){document.getElementById('status').textContent=e.message}}
+async function checkJob(){
+ if(!activeJob)return;
+ try{
+  const r=await fetch('/api/jobs/'+activeJob);
+  const d=await r.json();
+  if(!r.ok)throw new Error(d.detail||'Status check failed ('+r.status+')');
+  document.getElementById('status').textContent=(d.status||'Processing')+(d.error?' — '+d.error:'');
+  if(d.status==='Complete'){clearInterval(poller);document.getElementById('start').disabled=false;showResults(d.clips||[])}
+  if(d.status==='Error'){clearInterval(poller);document.getElementById('start').disabled=false}
+ }catch(e){
+  clearInterval(poller);
+  document.getElementById('status').textContent='Status check failed: '+e.message;
+  document.getElementById('start').disabled=false;
+ }
+}
 function esc(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
 function showResults(clips){const box=document.getElementById('results');box.innerHTML='<h2>Your clips</h2>'+clips.map((c,i)=>`<article class="clip"><div class="cliphead"><h3>REEL ${String(i+1).padStart(2,'0')}</h3><span class="time">${c.start}s – ${c.end}s · score ${c.score}</span></div><p class="muted">${esc(c.text)}</p><div class="copy"><b>HOOK</b><br>${esc(c.hook)}</div><div class="copy"><b>CAPTION</b><br>${esc(c.caption)}</div><div class="copy"><b>HASHTAGS</b><br>${esc(c.hashtags)}</div><a class="smallbtn" href="${c.file}">⬇ Download MP4</a>${c.subtitle?`<a class="smallbtn" href="${c.subtitle}">⬇ Download SRT</a>`:'' }<button class="smallbtn" onclick="copyText(${JSON.stringify(c.hook+'\\n\\n'+c.caption+'\\n\\n'+c.hashtags).replace(/</g,'\\\\u003c')})">Copy Instagram text</button></article>`).join('')}
 async function copyText(t){await navigator.clipboard.writeText(t);alert('Copied!')}
