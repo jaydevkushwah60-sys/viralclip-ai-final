@@ -39,14 +39,14 @@ a{color:#b9a7ff;text-decoration:none}.smallbtn{width:auto;margin:10px 8px 0 0;pa
 </div><div class="clips" id="results"></div>
 </main>
 <script>
-let activeJob=null, poller=null;
-async function checkHealth(){try{let r=await fetch('/api/health'),d=await r.json();document.getElementById('health').innerHTML=`FFmpeg: ${d.ffmpeg?'✓ detected':'✗ missing'}<br>Whisper: ${d.whisper_installed?'✓ installed':'not installed yet (install requirements.txt)'}`;}catch(e){document.getElementById('health').textContent='Could not check local server.'}}
+let activeJob=null, poller=null, consecutivePollErrors=0;
+async function checkHealth(){try{let r=await fetch('/api/health'),d=await r.json();document.getElementById('health').innerHTML=`FFmpeg: \${d.ffmpeg?'✓ detected':'✗ missing'}<br>Whisper: \${d.whisper_installed?'✓ installed':'not installed yet (install requirements.txt)'}<br>Storage: \${d.storage_writable?'✓ writable':'✗ not writable'}<br>Persistent disk: \${d.persistent_storage_configured?'✓ configured':'not configured'}`;}catch(e){document.getElementById('health').textContent='Could not check local server.'}}
 async function startJob(){
  const file=document.getElementById('video').files[0];const youtube=document.getElementById('youtube').value.trim();if(!file&&!youtube){alert('Choose a video file or paste a YouTube URL.');return}
  const btn=document.getElementById('start');btn.disabled=true;document.getElementById('results').innerHTML='';
  document.getElementById('status').textContent='Uploading video…';
  const fd=new FormData();fd.append('clips',document.getElementById('count').value);fd.append('clip_seconds',document.getElementById('length').value);fd.append('quality',document.getElementById('quality').value);fd.append('captions',document.getElementById('captions').checked?'true':'false');if(file)fd.append('video',file);if(youtube)fd.append('url',youtube);
- try{const r=await fetch(file?'/api/jobs':'/api/jobs/url',{method:'POST',body:fd});const d=await r.json();if(!r.ok)throw new Error(d.detail||'Upload failed');activeJob=d.id;poller=setInterval(checkJob,2500);checkJob();}
+ try{const r=await fetch(file?'/api/jobs':'/api/jobs/url',{method:'POST',body:fd});const d=await r.json();if(!r.ok)throw new Error(d.detail||'Upload failed');activeJob=d.id;consecutivePollErrors=0;poller=setInterval(checkJob,2500);checkJob();}
  catch(e){document.getElementById('status').textContent='Error: '+e.message;btn.disabled=false}
 }
 async function checkJob(){
@@ -54,13 +54,16 @@ async function checkJob(){
  try{
   const r=await fetch('/api/jobs/'+activeJob);
   const d=await r.json();
-  if(!r.ok)throw new Error(d.detail||'Status check failed ('+r.status+')');
+  if(!r.ok){if([502,503,504].includes(r.status))throw new Error('Temporary server sleep/restart ('+r.status+'). Retrying…');throw new Error(d.detail||'Status check failed ('+r.status+')');}
+  consecutivePollErrors=0;
   document.getElementById('status').textContent=(d.status||'Processing')+(d.error?' — '+d.error:'');
   if(d.status==='Complete'){clearInterval(poller);document.getElementById('start').disabled=false;showResults(d.clips||[])}
   if(d.status==='Error'){clearInterval(poller);document.getElementById('start').disabled=false}
  }catch(e){
+  consecutivePollErrors++;
+  if(consecutivePollErrors<8){document.getElementById('status').textContent=e.message+' (retry '+consecutivePollErrors+'/7)';return;}
   clearInterval(poller);
-  document.getElementById('status').textContent='Status check failed: '+e.message;
+  document.getElementById('status').textContent='Status check stopped: '+e.message+' Please submit the video again if the server restarted.';
   document.getElementById('start').disabled=false;
  }
 }
