@@ -26,12 +26,12 @@ a{color:#b9a7ff;text-decoration:none}.smallbtn{width:auto;margin:10px 8px 0 0;pa
 <div class="grid">
 <section class="panel"><h2>01 / Add your video</h2>
 <div class="drop"><div style="font-size:30px">⬆</div><strong>Choose a video file</strong><p class="muted">MP4, MOV, MKV, WEBM, AVI · Processed locally</p><input id="video" type="file" accept="video/*"></div><label>Or paste a YouTube link (only videos you own or are authorized to edit)</label><input id="youtube" type="url" placeholder="https://www.youtube.com/watch?v=…">
-<div class="row"><div><label>Number of clips</label><select id="count"><option>5</option><option selected>10</option><option>15</option><option>20</option><option>30</option></select></div>
-<div><label>Target clip length</label><select id="length"><option value="20">~20 seconds</option><option selected value="40">~40 seconds</option><option value="60">~60 seconds</option><option value="90">~90 seconds</option></select></div></div>
+<div class="row"><div><label>Number of clips</label><select id="count"><option>1</option><option>2</option><option selected>3</option></select></div>
+<div><label>Target clip length</label><select id="length"><option selected value="20">~20 seconds · Faster</option><option value="40">~40 seconds</option></select></div></div>
 <label>Export resolution</label><select id="quality"><option value="1080p" selected>1080 × 1920 · Full HD</option><option value="4K">2160 × 3840 · 4K (slower)</option></select>
 <label class="toggle"><input id="captions" type="checkbox" checked> Add automatic captions (uncheck for clean video)</label>
 <button id="start" onclick="startJob()">✦ Generate my clips</button><div class="status" id="status">Ready when you are.</div>
-<p class="muted">Free hosted mode: max 80 MB per video, 5 minutes, 5 clips and 720p. Files are temporary on Render — download every finished clip before the service sleeps or restarts. For longer videos, full-resolution exports and dependable local storage, run the app on your own computer. YouTube URL processing is only for videos you own or are authorized to edit.</p></section>
+<p class="muted">Free fast mode: max 80 MB per video, 5 minutes, 3 clips and 720p. Uses faster speech decoding and lightweight rendering. Choose 20 seconds and turn captions off for the quickest result. Files are temporary on Render — download every finished clip before the service sleeps or restarts. For longer videos, full-resolution exports and dependable local storage, run the app on your own computer. YouTube URL processing is only for videos you own or are authorized to edit.</p></section>
 <section class="panel"><h2>02 / What you get</h2>
 <div class="copy">✂️  AI-selected moments<br>🗣️  Speech transcription<br>📱  9:16 vertical Reels<br>💬  Burned-in subtitles<br>🎧  Loudness-normalized audio<br>⚡  Hooks, captions & hashtags<br>📦  Individual MP4 downloads</div>
 <h2 style="margin-top:24px">System check</h2><div class="muted" id="health">Checking local processing tools…</div>
