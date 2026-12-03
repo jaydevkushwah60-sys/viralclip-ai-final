@@ -13,7 +13,7 @@ A local-first, open-source starter app for turning videos you own or are authori
 - Windows desktop wrapper option using pywebview
 
 ## Important limits
-- This is an MVP, not a cloud-scale production service. For hosted persistence, create a Render persistent disk mounted at `/var/data` and set `VIRALCLIP_DATA_DIR=/var/data`; without that disk, jobs, uploads, and outputs can be lost on restart. Render free instances may sleep, run out of memory, or time out during video processing. BackgroundTasks are process-local; interrupted jobs are marked failed on restart. Durable queue workers and object storage are needed before production-scale use.
+- Free Render mode is a temporary demo, not durable production hosting. It limits uploads to 80 MB, videos to 5 minutes, jobs to 5 clips, and output to 720p; it uses a single CPU thread and a small Whisper model. Download each result immediately: Render Free has an ephemeral filesystem and deletes local uploads, SQLite records, and outputs after restart, redeploy, or spin-down. Free web services sleep after 15 minutes without inbound traffic and cannot attach persistent disks. For reliable free personal use, run the app on your own computer; processing, uploads, SQLite, and outputs then stay on your computer. Do not promise permanent cloud storage or uninterrupted processing to users on the free hosted tier.
 - Use uploads or media you own / have permission to download and edit.
 - YouTube URL input uses yt-dlp for videos you own or are authorized to download/edit. It does not bypass DRM, private-video permissions, or access controls. YouTube terms and copyright still apply; if a URL cannot be downloaded, use your own authorized video export and upload it.
 - 4K output is only possible when the source has enough resolution. Rendering 4K from a low-resolution source does not create real detail.
@@ -60,6 +60,17 @@ Model options: tiny, base, small, medium, large-v3. Choose according to RAM/GPU.
 
 ## Processing notes
 - Video processing runs locally on your computer.
-- Uploads, generated files, and SQLite job records are stored under `VIRALCLIP_DATA_DIR` when set, otherwise under `workspace/`.
+- Uploads, generated files, and SQLite job records are stored under `VIRALCLIP_DATA_DIR` when set, otherwise under `workspace/`. Local mode keeps these files on your computer. Render Free mode is temporary and must not be used as permanent storage.
 - Do not close the app while a job is running.
 - For very long videos, ensure sufficient disk space.
+
+
+## Free Render setup
+The app detects Render's `RENDER` environment variable and enables a resource-limited mode automatically. To make this explicit in Render → your Web Service → Environment, set:
+- `VIRALCLIP_FREE_MODE=1`
+- `WHISPER_MODEL=tiny`
+
+The hosted free mode is best-effort only. If processing a clip restarts the free instance, retry with a shorter/smaller video or run locally. A Render Free service cannot provide permanent file storage. Do not add a paid disk or paid database if your budget must remain zero.
+
+## Free personal-use setup
+Run `python run.py` on your Windows computer and open `http://127.0.0.1:8000`. Install FFmpeg and the Python requirements once. Your computer supplies the CPU, memory, and disk space, so video files and results do not disappear when the Render website sleeps. Keep the app running while processing.
