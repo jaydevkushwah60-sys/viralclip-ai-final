@@ -8,6 +8,11 @@ from fastapi.staticfiles import StaticFiles
 BASE = Path(__file__).resolve().parent.parent
 # Set VIRALCLIP_DATA_DIR to a mounted persistent disk path on hosted deployments.
 WORK = Path(os.getenv("VIRALCLIP_DATA_DIR", str(BASE / "workspace"))).expanduser()
+# Render's free filesystem is temporary. Keep cloud jobs deliberately small;
+# use the local desktop app for longer videos and full-resolution exports.
+FREE_MODE = os.getenv("VIRALCLIP_FREE_MODE", "1" if os.getenv("RENDER") else "0").lower() in ("1", "true", "yes")
+MAX_UPLOAD_BYTES = 80 * 1024 * 1024 if FREE_MODE else 2 * 1024 * 1024 * 1024
+MAX_VIDEO_SECONDS = 300 if FREE_MODE else 6 * 60 * 60
 UPLOADS = WORK / "uploads"
 OUTPUTS = WORK / "outputs"
 for p in (UPLOADS, OUTPUTS):
@@ -86,7 +91,9 @@ def transcribe(path):
     model_name = os.getenv("WHISPER_MODEL", "tiny")
     try:
         from faster_whisper import WhisperModel
-        model = WhisperModel(model_name, device="cpu", compute_type="int8")
+        model = WhisperModel(model_name, device="cpu", compute_type="int8",
+                             cpu_threads=1 if FREE_MODE else max(1, os.cpu_count() or 1),
+                             num_workers=1)
         segments, _ = model.transcribe(str(path), vad_filter=True, word_timestamps=True)
         result = []
         for s in segments:
@@ -189,17 +196,19 @@ def render_clip(source, clip, segments, outdir, idx, quality, captions=True):
     srt = outdir / f"clip_{idx:02d}.srt"
     has_subtitles = captions and make_srt(segments, start, end, srt)
     # Scale/crop always; add subtitles only when a valid SRT was generated.
-    if quality == "4K":
+    if quality == "4K" and not FREE_MODE:
         vf = "scale=2160:3840:force_original_aspect_ratio=increase,crop=2160:3840"
+    elif quality == "720p" or FREE_MODE:
+        vf = "scale=720:1280:force_original_aspect_ratio=increase,crop=720:1280"
     else:
         vf = "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920"
     if has_subtitles:
         subtitle_path = str(srt).replace(chr(92), "/").replace(":", r"\\:")
         vf += f",subtitles='{subtitle_path}'"
     out = outdir / f"reel_{idx:02d}.mp4"
-    run_cmd(["ffmpeg", "-y", "-ss", str(start), "-i", str(source), "-t", str(duration),
-             "-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-crf", "19",
-             "-c:a", "aac", "-b:a", "256k", "-af", "loudnorm=I=-16:TP=-1.5:LRA=11",
+    run_cmd(["ffmpeg", "-y", "-threads", "1" if FREE_MODE else "0", "-ss", str(start), "-i", str(source), "-t", str(duration),
+             "-vf", vf, "-c:v", "libx264", "-preset", "ultrafast" if FREE_MODE else "veryfast", "-crf", "24" if FREE_MODE else "19",
+             "-c:a", "aac", "-b:a", "128k" if FREE_MODE else "256k", "-af", "loudnorm=I=-16:TP=-1.5:LRA=11",
              "-movflags", "+faststart", str(out)])
     return out, srt if has_subtitles else None
 
@@ -216,6 +225,12 @@ def download_authorized_youtube(url, job_id):
     outtmpl = str(UPLOADS / f"{job_id}.%(ext)s")
     opts = {"outtmpl": outtmpl, "format": "bv*+ba/b", "merge_output_format": "mp4",
             "noplaylist": True, "quiet": True, "no_warnings": True}
+    if FREE_MODE:
+        opts["max_filesize"] = MAX_UPLOAD_BYTES
+        opts["match_filter"] = lambda info, *, incomplete: (
+            "Free hosted mode supports videos up to 5 minutes."
+            if info.get("duration") and info["duration"] > MAX_VIDEO_SECONDS else None
+        )
     with yt_dlp.YoutubeDL(opts) as ydl:
         info = ydl.extract_info(url, download=True)
         prepared = ydl.prepare_filename(info)
@@ -233,6 +248,8 @@ def process_job(job_id, source, max_clips, clip_seconds, quality, captions=True)
         update_job(job_id, status="Checking video")
         ffmpeg_check()
         duration, width, height = video_info(source)
+        if FREE_MODE and duration > MAX_VIDEO_SECONDS:
+            raise RuntimeError("Free hosted mode supports videos up to 5 minutes. Run ViralClip AI on your computer for longer videos.")
         update_job(job_id, status="Transcribing audio", duration=duration, source_resolution=f"{width}x{height}")
         segments, model = transcribe(source)
         clips = choose_clips(segments, target=clip_seconds, max_clips=max_clips, duration=duration)
@@ -269,8 +286,11 @@ def health():
         storage_writable = False
     return {"ok":storage_writable, "ffmpeg":bool(shutil.which("ffmpeg")),
             "whisper_installed":__import__("importlib").util.find_spec("faster_whisper") is not None,
-            "storage_writable":storage_writable,
+            "storage_writable":storage_writable, "free_mode":FREE_MODE,
+            "max_upload_mb":MAX_UPLOAD_BYTES // (1024 * 1024),
+            "max_video_seconds":MAX_VIDEO_SECONDS,
             "persistent_storage_configured":os.getenv("VIRALCLIP_DATA_DIR") == "/var/data" and os.path.ismount(str(WORK)),
+            "storage_note":"Temporary storage: download finished clips before the service sleeps or restarts." if FREE_MODE else "Local storage path.",
             "data_dir":str(WORK)}
 
 @app.post("/api/jobs")
@@ -282,12 +302,20 @@ async def create_job(background_tasks: BackgroundTasks, video: UploadFile = File
     ext = Path(video.filename).suffix.lower()
     if ext not in [".mp4", ".mov", ".mkv", ".webm", ".avi", ".m4v"]:
         raise HTTPException(400, "Unsupported video format")
+    video.file.seek(0, os.SEEK_END)
+    upload_size = video.file.tell()
+    video.file.seek(0)
+    if upload_size > MAX_UPLOAD_BYTES:
+        raise HTTPException(413, f"Maximum upload size is {MAX_UPLOAD_BYTES // (1024 * 1024)} MB in this mode.")
     job_id = uuid.uuid4().hex[:10]
     dest = UPLOADS / f"{job_id}{ext}"
     with dest.open("wb") as f:
         shutil.copyfileobj(video.file, f)
     save_job_record(job_id, {"id":job_id, "status":"Queued", "clips":[], "error":None})
-    background_tasks.add_task(process_job, job_id, dest, max(1,min(clips,30)), max(15,min(clip_seconds,90)), "4K" if quality=="4K" else "1080p", captions)
+    background_tasks.add_task(process_job, job_id, dest,
+                              max(1, min(clips, 5 if FREE_MODE else 30)),
+                              max(15, min(clip_seconds, 60 if FREE_MODE else 90)),
+                              "720p" if FREE_MODE else ("4K" if quality=="4K" else "1080p"), captions)
     return {"id":job_id}
 
 @app.post("/api/jobs/url")
@@ -299,7 +327,10 @@ async def create_url_job(background_tasks: BackgroundTasks, url: str = Form(...)
     def download_then_process():
         try:
             source = download_authorized_youtube(url.strip(), job_id)
-            process_job(job_id, source, max(1,min(clips,30)), max(15,min(clip_seconds,90)), "4K" if quality == "4K" else "1080p", captions)
+            process_job(job_id, source,
+                        max(1, min(clips, 5 if FREE_MODE else 30)),
+                        max(15, min(clip_seconds, 60 if FREE_MODE else 90)),
+                        "720p" if FREE_MODE else ("4K" if quality == "4K" else "1080p"), captions)
         except Exception as e:
             update_job(job_id, status="Error", error=str(e))
     background_tasks.add_task(download_then_process)
