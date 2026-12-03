@@ -13,7 +13,7 @@ A local-first, open-source starter app for turning videos you own or are authori
 - Windows desktop wrapper option using pywebview
 
 ## Important limits
-- Free Render mode is a temporary demo, not durable production hosting. It limits uploads to 80 MB, videos to 5 minutes, jobs to 5 clips, and output to 720p; it uses a single CPU thread and a small Whisper model. Download each result immediately: Render Free has an ephemeral filesystem and deletes local uploads, SQLite records, and outputs after restart, redeploy, or spin-down. Free web services sleep after 15 minutes without inbound traffic and cannot attach persistent disks. For reliable free personal use, run the app on your own computer; processing, uploads, SQLite, and outputs then stay on your computer. Do not promise permanent cloud storage or uninterrupted processing to users on the free hosted tier.
+- Free Render mode is a temporary demo, not durable production hosting. It limits uploads to 80 MB, videos to 5 minutes, jobs to 3 clips (up to 40 seconds each), and output to 720p; it uses a single CPU thread, beam-size-1 speech decoding, a cached tiny Whisper model, and lightweight rendering. Download each result immediately: Render Free has an ephemeral filesystem and deletes local uploads, SQLite records, and outputs after restart, redeploy, or spin-down. Free web services sleep after 15 minutes without inbound traffic and cannot attach persistent disks. For reliable free personal use, run the app on your own computer; processing, uploads, SQLite, and outputs then stay on your computer. Do not promise permanent cloud storage or uninterrupted processing to users on the free hosted tier.
 - Use uploads or media you own / have permission to download and edit.
 - YouTube URL input uses yt-dlp for videos you own or are authorized to download/edit. It does not bypass DRM, private-video permissions, or access controls. YouTube terms and copyright still apply; if a URL cannot be downloaded, use your own authorized video export and upload it.
 - 4K output is only possible when the source has enough resolution. Rendering 4K from a low-resolution source does not create real detail.
@@ -74,3 +74,9 @@ The hosted free mode is best-effort only. If processing a clip restarts the free
 
 ## Free personal-use setup
 Run `python run.py` on your Windows computer and open `http://127.0.0.1:8000`. Install FFmpeg and the Python requirements once. Your computer supplies the CPU, memory, and disk space, so video files and results do not disappear when the Render website sleeps. Keep the app running while processing.
+
+## Speed tips for Render Free
+- Choose 1–3 clips and use 20-second target clips for the quickest jobs.
+- Uncheck automatic captions if you want to skip subtitle rendering.
+- The hosted free mode uses Whisper beam size 1, skips word-level timestamps, reuses the loaded tiny model between jobs, and avoids the CPU-heavy loudness-normalization filter.
+- First request after a Render restart can still be slow because the free instance sleeps and the speech model must load again. This is a free-tier platform limitation, not something code can fully remove.
